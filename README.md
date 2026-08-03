@@ -1,16 +1,39 @@
 # 🚀 CodeAlpha DevOps Internship Tasks
 
-This repository contains my completed DevOps internship projects for CodeAlpha.
+Welcome to my CodeAlpha DevOps Internship repository.
 
-## 📂 Projects
+This repository contains all completed internship tasks demonstrating practical DevOps concepts including CI/CD, Docker, Jenkins, Azure Pipelines, and Gradle.
 
-- ☁️ Azure Delivery Pulse
-- ⚙️ Jenkins Remote Mesh
-- 📦 Gradle Release Radar
-- 🐳 Docker Web Sentinel
+---
 
-Each project includes:
-- Source code
-- Project-specific README
-- Setup instructions
-- Configuration files
+# 📂 Projects
+
+| Project | Description |
+|----------|-------------|
+| ☁️ Azure Delivery Pulse | Azure CI/CD Pipeline with Azure App Service deployment |
+| ⚙️ Jenkins Remote Mesh | Distributed Jenkins build system |
+| 📦 Gradle Release Radar | Java application build automation using Gradle |
+| 🐳 Docker Web Sentinel | Dockerized Nginx web server deployment |
+
+---
+
+# 🛠 Technologies
+
+- Docker
+- Jenkins
+- Azure DevOps
+- Gradle
+- Git
+- GitHub
+- Linux
+- CI/CD
+
+---
+
+# 👨‍💻 Author
+
+**Nithish**
+
+B.Tech Computer Science
+
+CodeAlpha DevOps Internship
