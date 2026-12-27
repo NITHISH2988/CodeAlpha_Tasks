@@ -1,44 +1,43 @@
-# RemoteMesh | Secure Jenkins Remoting Lab
+# RemoteMesh
 
-> A self-contained Jenkins controller/agent topology that demonstrates labeled remote execution, ephemeral build agents, isolated Docker networks, and a reproducible verification job.
-
-## What a reviewer can see
-
-Instead of a single Jenkins container, RemoteMesh models a tiny build fleet. The controller only exposes the UI; the agent runs builds under the `linux-amd64` label. The pipeline proves where it executed and publishes a small build attestation.
+Jenkins controller and inbound agent lab. The controller serves the UI. Builds that use `Jenkinsfile` request the `linux-amd64` label so they run on the agent.
 
 ```
 Browser -> Jenkins controller :8080
-                    | private `jenkins_mesh` network
-                    +-> inbound Linux agent (label: linux-amd64)
+                 |
+                 +-> inbound agent (label: linux-amd64)
+                      private Compose network
 ```
+
+This repository does not include screenshots or logs from a completed controller run. Start the lab locally to produce that evidence.
 
 ## Start the lab
 
 ```bash
-docker compose up --build -d
+docker compose up -d
 docker compose logs -f jenkins
 ```
 
-Open `http://localhost:8080`. Retrieve the first-run unlock key with:
+Open `http://localhost:8080`. The first-run unlock key is:
 
 ```bash
 docker compose exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 ```
 
-In Jenkins: create an **inbound agent** named `mesh-agent`, set remote root to `/home/jenkins/agent`, label it `linux-amd64`, and copy its secret into a local `.env` file from `.env.example`. Then run `docker compose up -d agent`.
+Create an inbound agent named `mesh-agent`, set the remote root to `/home/jenkins/agent`, label it `linux-amd64`, and copy the agent secret into a local `.env` file based on `.env.example`. Then:
 
-## Pipeline behavior
+```bash
+docker compose up -d agent
+```
 
-`Jenkinsfile` deliberately requests `linux-amd64`, checks the runtime, produces `build-attestation.json`, and archives it. A scheduler can be added safely through Jenkins UI after the first successful manual run.
+## Pipeline
 
-## Operational hardening demonstrated
+`Jenkinsfile` requests `linux-amd64`, checks the runtime architecture, writes `build-attestation.json`, and archives it. Point a Jenkins job at this repository and the `CodeAlpha_JenkinsRemoteMesh/Jenkinsfile` path after the agent is online.
 
-- Controller/agent traffic stays on a dedicated internal network.
-- Agent runs as non-root and has no Docker socket mounted.
-- Secrets stay in Jenkins credentials or ignored `.env`, never in the Git history.
-- Workspaces are cleaned after every run.
-- Controller persistence is isolated in a named Docker volume.
+## Lab constraints
 
-## Submission evidence
-
-Capture the Jenkins node page showing `mesh-agent` online, a completed pipeline log showing its node label, and the archived attestation. These three images make the remoting design easy to defend in an interview.
+- Controller and agent share a dedicated Compose network. The controller UI is published on port 8080.
+- The agent has no Docker socket mounted.
+- Agent secrets belong in Jenkins credentials or an ignored `.env` file.
+- Workspaces are cleaned after the sample pipeline.
+- Controller state is stored in the `jenkins_home` volume.

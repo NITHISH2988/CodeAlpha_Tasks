@@ -19,6 +19,5 @@ services:
     restart: unless-stopped
 networks:
   mesh:
-    internal: true
 volumes:
   jenkins_home:

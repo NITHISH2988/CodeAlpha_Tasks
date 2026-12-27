@@ -1,6 +1,6 @@
-# WebSentinel | Observable Docker Web Server
+# WebSentinel
 
-> A deliberately small static web server that shows the operational details recruiters expect: multi-stage image creation, a non-root Nginx runtime, health checks, structured access logs, a metrics endpoint, and a one-command smoke test.
+Static site served by unprivileged Nginx. The image is multi-stage, the process listens on 8080 as a non-root user, and Compose adds a health check, JSON access logs, a metrics endpoint, and a smoke test.
 
 ## Run
 
@@ -8,37 +8,28 @@
 docker compose up --build -d
 curl http://localhost:8088/healthz
 curl http://localhost:8088/metrics
-./scripts/smoke-test.sh       # PowerShell: bash scripts/smoke-test.sh
+./scripts/smoke-test.sh
 ```
 
-The public landing page is at `http://localhost:8088`.
+The landing page is at `http://localhost:8088`. `/metrics` is limited to localhost and the Docker bridge range.
 
-## The operational story
+## Runtime details
 
 | Concern | Implementation |
 | --- | --- |
-| Small image | multi-stage build copies only static assets into Nginx |
-| Runtime privilege | Nginx is configured to listen on 8080 as non-root |
+| Image | Multi-stage build copies static assets into Nginx |
+| Privilege | Nginx listens on 8080 as the `nginx` user |
 | Health | Docker `HEALTHCHECK` calls `/healthz` |
-| Observability | JSON access logs and an Nginx stub-status metrics endpoint |
-| Troubleshooting | `make logs`, `make status`, and a deterministic smoke test |
-| Safety | read-only filesystem, dropped Linux capabilities, no-new-privileges |
+| Logs | JSON access logs on stdout |
+| Metrics | Nginx `stub_status` at `/metrics` |
+| Compose | Read-only root filesystem, dropped capabilities, `no-new-privileges`, writable tmpfs for Nginx cache |
 
-## Demonstrate lifecycle management
+## Make targets
 
 ```bash
-make up       # build and start
-make status   # container health
-make logs     # inspect JSON access logs
-make smoke    # check page, health, and metrics
-make down     # clean shutdown
+make up
+make status
+make logs
+make smoke
+make down
 ```
-
-## Screenshots worth adding to your GitHub README
-
-1. Landing page in browser.
-2. `docker compose ps` showing **healthy**.
-3. `make smoke` output.
-4. A single JSON access-log line.
-
-That is stronger evidence than a Dockerfile alone: it shows you understand build, run, observe, and validate.
