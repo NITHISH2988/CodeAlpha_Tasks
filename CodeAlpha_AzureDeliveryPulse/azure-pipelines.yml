@@ -1,67 +1,126 @@
+# Azure DevOps pipeline for CodeAlpha_AzureDeliveryPulse.
+#
+# Create the pipeline from this repository and set the YAML path to:
+#   CodeAlpha_AzureDeliveryPulse/azure-pipelines.yml
+#
+# Required pipeline variables (Pipelines > Edit > Variables). Do not commit
+# resource names or credentials. Leave secret values marked as secret.
+#
+#   azureServiceConnection  Azure Resource Manager service connection name
+#   acrServiceConnection    Docker Registry service connection for ACR
+#   acrName                 Azure Container Registry name, without .azurecr.io
+#   webAppName              Linux Web App name
+#   resourceGroup           Resource group that contains the Web App
+#
+# Optional defaults below are service-connection names only. Resource names
+# start empty and must be supplied in Azure DevOps before Publish/Deploy.
+
 trigger:
-  branches: { include: [main] }
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - CodeAlpha_AzureDeliveryPulse/**
+
 variables:
+  projectDir: CodeAlpha_AzureDeliveryPulse
+  imageRepository: deliverypulse
+  tag: $(Build.SourceVersion)
   azureServiceConnection: azure-production
   acrServiceConnection: acr-production
-  acrName: replacewithacr
-  imageRepository: deliverypulse
-  webAppName: replace-with-web-app
-  resourceGroup: replace-with-resource-group
-  tag: $(Build.SourceVersion)
+  acrName: ''
+  webAppName: ''
+  resourceGroup: ''
+
 stages:
-- stage: Validate
-  jobs:
-  - job: TestAndScan
-    pool: { vmImage: ubuntu-latest }
-    steps:
-    - task: UsePythonVersion@0
-      inputs: { versionSpec: '3.12' }
-    - script: |
-        pip install -r requirements-dev.txt
-        python -m compileall src
-        python -m unittest discover -s tests -v
-        docker run --rm -v $(System.DefaultWorkingDirectory):/src aquasec/trivy:latest fs --exit-code 1 --severity HIGH,CRITICAL /src
-      displayName: Test and scan source
-- stage: Publish
-  dependsOn: Validate
-  jobs:
-  - job: Containerize
-    steps:
-    - task: Docker@2
-      inputs:
-        command: build
-        containerRegistry: $(acrServiceConnection)
-        repository: $(imageRepository)
-        Dockerfile: Dockerfile
-        arguments: --build-arg APP_VERSION=$(tag)
-        tags: |
-          $(tag)
-          latest
-    - task: Docker@2
-      inputs:
-        command: push
-        containerRegistry: $(acrServiceConnection)
-        repository: $(imageRepository)
-        tags: |
-          $(tag)
-          latest
-- stage: Deploy
-  dependsOn: Publish
-  jobs:
-  - deployment: AppService
-    environment: production
-    strategy:
-      runOnce:
-        deploy:
-          steps:
-          - task: AzureCLI@2
+  - stage: Validate
+    jobs:
+      - job: TestAndScan
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: UsePythonVersion@0
             inputs:
-              azureSubscription: $(azureServiceConnection)
-              scriptType: bash
-              scriptLocation: inlineScript
-              inlineScript: |
-                az webapp config container set --resource-group $(resourceGroup) --name $(webAppName) --docker-custom-image-name $(acrName).azurecr.io/$(imageRepository):$(tag)
-                az webapp restart --resource-group $(resourceGroup) --name $(webAppName)
-                url=$(az webapp show -g $(resourceGroup) -n $(webAppName) --query defaultHostName -o tsv)
-                for attempt in {1..12}; do curl --fail --silent "https://$url/healthz" && exit 0; sleep 10; done
+              versionSpec: '3.12'
+          - script: |
+              set -euo pipefail
+              pip install -r requirements-dev.txt
+              python -m compileall src
+              python -m unittest discover -s tests -v
+              docker run --rm -v "$(pwd)":/src aquasec/trivy:latest fs --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed /src
+            workingDirectory: $(projectDir)
+            displayName: Test and scan source
+
+  - stage: Publish
+    dependsOn: Validate
+    jobs:
+      - job: Containerize
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - bash: |
+              set -euo pipefail
+              if [ -z '$(acrName)' ]; then
+                echo "##vso[task.logissue type=error]Set pipeline variable acrName in Azure DevOps before publishing."
                 exit 1
+              fi
+            displayName: Require ACR name
+          - task: Docker@2
+            inputs:
+              command: build
+              containerRegistry: $(acrServiceConnection)
+              repository: $(imageRepository)
+              Dockerfile: $(projectDir)/Dockerfile
+              buildContext: $(projectDir)
+              arguments: --build-arg APP_VERSION=$(tag)
+              tags: |
+                $(tag)
+                latest
+          - task: Docker@2
+            inputs:
+              command: push
+              containerRegistry: $(acrServiceConnection)
+              repository: $(imageRepository)
+              tags: |
+                $(tag)
+                latest
+
+  - stage: Deploy
+    dependsOn: Publish
+    jobs:
+      - deployment: AppService
+        environment: production
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - bash: |
+                    set -euo pipefail
+                    missing=0
+                    if [ -z '$(acrName)' ]; then
+                      echo "##vso[task.logissue type=error]Set pipeline variable acrName in Azure DevOps before deploying."
+                      missing=1
+                    fi
+                    if [ -z '$(webAppName)' ]; then
+                      echo "##vso[task.logissue type=error]Set pipeline variable webAppName in Azure DevOps before deploying."
+                      missing=1
+                    fi
+                    if [ -z '$(resourceGroup)' ]; then
+                      echo "##vso[task.logissue type=error]Set pipeline variable resourceGroup in Azure DevOps before deploying."
+                      missing=1
+                    fi
+                    exit "$missing"
+                  displayName: Require Azure resource names
+                - task: AzureCLI@2
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      az webapp config container set --resource-group "$(resourceGroup)" --name "$(webAppName)" --docker-custom-image-name "$(acrName).azurecr.io/$(imageRepository):$(tag)"
+                      az webapp restart --resource-group "$(resourceGroup)" --name "$(webAppName)"
+                      url=$(az webapp show -g "$(resourceGroup)" -n "$(webAppName)" --query defaultHostName -o tsv)
+                      for attempt in {1..12}; do curl --fail --silent "https://$url/healthz" && exit 0; sleep 10; done
+                      exit 1

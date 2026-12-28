@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gradle:
+    name: Gradle build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: CodeAlpha_GradleReleaseRadar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            CodeAlpha_GradleReleaseRadar/*.gradle
+            CodeAlpha_GradleReleaseRadar/gradle/libs.versions.toml
+            CodeAlpha_GradleReleaseRadar/gradle/wrapper/gradle-wrapper.properties
+      - name: Build and test
+        run: ./gradlew --no-daemon clean test jacocoTestReport build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-radar-coverage
+          path: CodeAlpha_GradleReleaseRadar/build/reports/jacoco/test/html
+
+  python:
+    name: DeliveryPulse tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: CodeAlpha_AzureDeliveryPulse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies and test
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m compileall src
+          python -m unittest discover -s tests -v
+
+  docker:
+    name: Docker builds, smoke tests, Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build DeliveryPulse image
+        run: docker build -t deliverypulse:ci CodeAlpha_AzureDeliveryPulse
+
+      - name: Build WebSentinel image
+        run: docker build -t websentinel:ci CodeAlpha_DockerWebSentinel
+
+      - name: Build ReleaseRadar image
+        run: docker build -t releaseradar:ci CodeAlpha_GradleReleaseRadar
+
+      - name: Smoke-test DeliveryPulse
+        run: |
+          docker run -d --name deliverypulse -p 8000:8000 deliverypulse:ci
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8000/healthz | grep -q '"status":"ok"'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs deliverypulse
+          exit 1
+
+      - name: Smoke-test WebSentinel
+        working-directory: CodeAlpha_DockerWebSentinel
+        run: |
+          docker compose up --build -d
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8088/healthz | grep -q '"status":"ok"'; then
+              break
+            fi
+            sleep 2
+          done
+          bash scripts/smoke-test.sh
+          docker compose down
+
+      - name: Smoke-test ReleaseRadar
+        run: |
+          docker run -d --name releaseradar -p 8080:8080 releaseradar:ci
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8080/healthz | grep -q '"status":"healthy"'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs releaseradar
+          exit 1
+
+      - name: Scan DeliveryPulse image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: deliverypulse:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          version: v0.77.0
+
+      - name: Scan WebSentinel image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: websentinel:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
+          version: v0.77.0
+
+      - name: Scan ReleaseRadar image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: releaseradar:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
+          version: v0.77.0
+
+      - name: Scan repository filesystem
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
+          version: v0.77.0
+
+  compose:
+    name: Compose file validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose files
+        run: |
+          docker compose -f CodeAlpha_AzureDeliveryPulse/docker-compose.yml config
+          docker compose -f CodeAlpha_DockerWebSentinel/docker-compose.yml config
+          docker compose -f CodeAlpha_JenkinsRemoteMesh/docker-compose.yml config
